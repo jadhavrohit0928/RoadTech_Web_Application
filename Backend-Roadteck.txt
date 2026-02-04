@@ -1,0 +1,2935 @@
+=> com.roadtech.config
+openApiConfig.java
+
+package com.roadtech.config;
+
+import io.swagger.v3.oas.annotations.OpenAPIDefinition;
+import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
+import io.swagger.v3.oas.annotations.info.Contact;
+import io.swagger.v3.oas.annotations.info.Info;
+import io.swagger.v3.oas.annotations.info.License;
+import io.swagger.v3.oas.annotations.security.SecurityScheme;
+import io.swagger.v3.oas.annotations.servers.Server;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+@OpenAPIDefinition(
+        info = @Info(
+                title = "RoadTech API",
+                version = "1.0.0",
+                description = "Roadside Assistance System API - Connects users with mechanics for vehicle assistance",
+                contact = @Contact(
+                        name = "RoadTech Support",
+                        email = "support@roadtech.com"
+                ),
+                license = @License(
+                        name = "MIT License",
+                        url = "https://opensource.org/licenses/MIT"
+                )
+        ),
+        servers = {
+                @Server(url = "/api", description = "Default Server")
+        }
+)
+@SecurityScheme(
+        name = "bearerAuth",
+        type = SecuritySchemeType.HTTP,
+        bearerFormat = "JWT",
+        scheme = "bearer",
+        description = "JWT authentication. Obtain token from /auth/login endpoint."
+)
+public class OpenApiConfig {
+}
+
+securityconfig.java
+
+package com.roadtech.config;
+
+import com.roadtech.security.JwtAuthFilter;
+import lombok.RequiredArgsConstructor;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
+import java.util.List;
+
+@Configuration
+@EnableWebSecurity
+@EnableMethodSecurity
+@RequiredArgsConstructor
+public class SecurityConfig {
+
+    private final JwtAuthFilter jwtAuthFilter;
+    private final UserDetailsService userDetailsService;
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        http
+                .csrf(AbstractHttpConfigurer::disable)
+                .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+                .authorizeHttpRequests(auth -> auth
+                        // Public endpoints
+                        .requestMatchers(
+                                "/auth/**",
+                                "/swagger-ui/**",
+                                "/swagger-ui.html",
+                                "/api-docs/**",
+                                "/v3/api-docs/**",
+                                "/ws/**",
+                                "/h2-console/**"
+                        ).permitAll()
+                        // Mechanic endpoints
+                        .requestMatchers("/mechanic/**").hasRole("MECHANIC")
+                        // Admin endpoints
+                        .requestMatchers("/admin/**").hasRole("ADMIN")
+                        // All other endpoints require authentication
+                        .anyRequest().authenticated()
+                )
+                .sessionManagement(session -> session
+                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+                )
+                .authenticationProvider(authenticationProvider())
+                .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+                // Allow H2 console frames
+                .headers(headers -> headers.frameOptions(frame -> frame.sameOrigin()));
+
+        return http.build();
+    }
+
+    @Bean
+    public CorsConfigurationSource corsConfigurationSource() {
+        CorsConfiguration configuration = new CorsConfiguration();
+        
+        // ✅ FIXED: Use setAllowedOriginPatterns instead of setAllowedOrigins
+        configuration.setAllowedOriginPatterns(List.of(
+            "http://localhost:*",
+            "https://roadtech.vercel.app",
+            "https://*.vercel.app"
+        ));
+        
+        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
+        configuration.setAllowedHeaders(List.of("*"));
+        configuration.setAllowCredentials(true);
+        configuration.setExposedHeaders(List.of("Authorization"));
+        configuration.setMaxAge(3600L);
+
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/**", configuration);
+        return source;
+    }
+
+    @Bean
+    public AuthenticationProvider authenticationProvider() {
+        DaoAuthenticationProvider authProvider = new DaoAuthenticationProvider();
+        authProvider.setUserDetailsService(userDetailsService);
+        authProvider.setPasswordEncoder(passwordEncoder());
+        return authProvider;
+    }
+
+    @Bean
+    public AuthenticationManager authenticationManager(AuthenticationConfiguration config) throws Exception {
+        return config.getAuthenticationManager();
+    }
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+}
+
+WebConfig.java
+
+package com.roadtech.config;
+
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+@Configuration
+public class WebConfig implements WebMvcConfigurer {
+    
+    @Override
+    public void addCorsMappings(CorsRegistry registry) {
+        registry.addMapping("/**")
+            .allowedOriginPatterns(
+                "http://localhost:*",
+                "https://roadtech.vercel.app",
+                "https://*.vercel.app"
+            )
+            .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH")
+            .allowedHeaders("*")
+            .allowCredentials(true)
+            .maxAge(3600);
+    }
+}
+
+WebSocketConfig.java
+
+package com.roadtech.config;
+
+import com.roadtech.websocket.WebSocketAuthInterceptor;
+import lombok.RequiredArgsConstructor;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.messaging.simp.config.ChannelRegistration;
+import org.springframework.messaging.simp.config.MessageBrokerRegistry;
+import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
+import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
+import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
+
+@Configuration
+@EnableWebSocketMessageBroker
+@RequiredArgsConstructor
+public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
+
+    private final WebSocketAuthInterceptor authInterceptor;
+
+    @Override
+    public void configureMessageBroker(MessageBrokerRegistry config) {
+        // Enable a simple memory-based message broker
+        config.enableSimpleBroker("/topic", "/queue");
+        // Set prefix for messages from clients
+        config.setApplicationDestinationPrefixes("/app");
+        // Set prefix for user-specific messages
+        config.setUserDestinationPrefix("/user");
+    }
+
+    @Override
+    public void registerStompEndpoints(StompEndpointRegistry registry) {
+        registry.addEndpoint("/ws")
+                .setAllowedOrigins("http://localhost:5173", "http://localhost:80", "http://localhost")
+                .withSockJS();
+    }
+
+    @Override
+    public void configureClientInboundChannel(ChannelRegistration registration) {
+        registration.interceptors(authInterceptor);
+    }
+}
+
+
+=>com.roadtech.controller
+
+AuthController.java
+
+package com.roadtech.controller;
+
+import com.roadtech.dto.auth.AuthResponse;
+import com.roadtech.dto.auth.LoginRequest;
+import com.roadtech.dto.auth.RefreshTokenRequest;
+import com.roadtech.dto.auth.RegisterRequest;
+import com.roadtech.service.AuthService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/auth")
+@RequiredArgsConstructor
+@Tag(name = "Authentication", description = "Authentication endpoints")
+public class AuthController {
+
+    private final AuthService authService;
+
+    @PostMapping("/register")
+    @Operation(summary = "Register a new user")
+    public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
+        AuthResponse response = authService.register(request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @PostMapping("/login")
+    @Operation(summary = "Login with email and password")
+    public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
+        AuthResponse response = authService.login(request);
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/refresh")
+    @Operation(summary = "Refresh access token using refresh token")
+    public ResponseEntity<AuthResponse> refreshToken(@Valid @RequestBody RefreshTokenRequest request) {
+        AuthResponse response = authService.refreshToken(request.getRefreshToken());
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/logout")
+    @Operation(summary = "Logout and invalidate refresh token")
+    public ResponseEntity<Void> logout(@Valid @RequestBody RefreshTokenRequest request) {
+        authService.logout(request.getRefreshToken());
+        return ResponseEntity.noContent().build();
+    }
+}
+
+MechanicController.java
+
+package com.roadtech.controller;
+
+import com.roadtech.dto.mechanic.AvailabilityDto;
+import com.roadtech.dto.mechanic.LocationUpdateDto;
+import com.roadtech.dto.mechanic.MechanicProfileDto;
+import com.roadtech.dto.mechanic.UpdateMechanicProfileDto;
+import com.roadtech.dto.request.ServiceRequestDto;
+import com.roadtech.security.CustomUserDetails;
+import com.roadtech.service.MechanicService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/mechanic")
+@RequiredArgsConstructor
+@Tag(name = "Mechanic", description = "Mechanic-specific endpoints")
+@SecurityRequirement(name = "bearerAuth")
+public class MechanicController {
+
+    private final MechanicService mechanicService;
+
+    @GetMapping("/profile")
+    @Operation(summary = "Get mechanic profile")
+    public ResponseEntity<MechanicProfileDto> getProfile(
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        MechanicProfileDto profile = mechanicService.getProfile(userDetails.getUserId());
+        return ResponseEntity.ok(profile);
+    }
+
+    @PutMapping("/profile")
+    @Operation(summary = "Update mechanic profile")
+    public ResponseEntity<MechanicProfileDto> updateProfile(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @Valid @RequestBody UpdateMechanicProfileDto dto
+    ) {
+        MechanicProfileDto profile = mechanicService.updateProfile(userDetails.getUserId(), dto);
+        return ResponseEntity.ok(profile);
+    }
+
+    @PutMapping("/availability")
+    @Operation(summary = "Toggle mechanic availability")
+    public ResponseEntity<MechanicProfileDto> toggleAvailability(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @Valid @RequestBody AvailabilityDto dto
+    ) {
+        MechanicProfileDto profile = mechanicService.toggleAvailability(userDetails.getUserId(), dto);
+        return ResponseEntity.ok(profile);
+    }
+
+    @PutMapping("/location")
+    @Operation(summary = "Update mechanic location")
+    public ResponseEntity<Void> updateLocation(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @Valid @RequestBody LocationUpdateDto dto
+    ) {
+        mechanicService.updateLocation(userDetails.getUserId(), dto);
+        return ResponseEntity.ok().build();
+    }
+
+    @GetMapping("/requests/pending")
+    @Operation(summary = "Get pending requests without assigned mechanic")
+    public ResponseEntity<List<ServiceRequestDto>> getPendingRequests() {
+        List<ServiceRequestDto> requests = mechanicService.getPendingRequests();
+        return ResponseEntity.ok(requests);
+    }
+
+    @GetMapping("/requests")
+    @Operation(summary = "Get mechanic's assigned requests")
+    public ResponseEntity<List<ServiceRequestDto>> getAssignedRequests(
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        List<ServiceRequestDto> requests = mechanicService.getAssignedRequests(userDetails.getUserId());
+        return ResponseEntity.ok(requests);
+    }
+
+    @GetMapping("/requests/active")
+    @Operation(summary = "Get mechanic's active requests")
+    public ResponseEntity<List<ServiceRequestDto>> getActiveRequests(
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        List<ServiceRequestDto> requests = mechanicService.getActiveRequests(userDetails.getUserId());
+        return ResponseEntity.ok(requests);
+    }
+
+    @PutMapping("/requests/{id}/accept")
+    @Operation(summary = "Accept a service request")
+    public ResponseEntity<ServiceRequestDto> acceptRequest(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable Long id
+    ) {
+        ServiceRequestDto request = mechanicService.acceptRequest(id, userDetails.getUserId());
+        return ResponseEntity.ok(request);
+    }
+
+    @PutMapping("/requests/{id}/reject")
+    @Operation(summary = "Reject a service request")
+    public ResponseEntity<ServiceRequestDto> rejectRequest(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable Long id
+    ) {
+        ServiceRequestDto request = mechanicService.rejectRequest(id, userDetails.getUserId());
+        return ResponseEntity.ok(request);
+    }
+
+    @PutMapping("/requests/{id}/start")
+    @Operation(summary = "Start service for a request")
+    public ResponseEntity<ServiceRequestDto> startService(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable Long id
+    ) {
+        ServiceRequestDto request = mechanicService.startService(id, userDetails.getUserId());
+        return ResponseEntity.ok(request);
+    }
+
+    @PutMapping("/requests/{id}/complete")
+    @Operation(summary = "Complete service for a request")
+    public ResponseEntity<ServiceRequestDto> completeService(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable Long id
+    ) {
+        ServiceRequestDto request = mechanicService.completeService(id, userDetails.getUserId());
+        return ResponseEntity.ok(request);
+    }
+}
+
+
+ServiceRequestController.java
+
+package com.roadtech.controller;
+
+import com.roadtech.dto.request.CreateServiceRequestDto;
+import com.roadtech.dto.request.ServiceRequestDto;
+import com.roadtech.security.CustomUserDetails;
+import com.roadtech.service.ServiceRequestService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/service-requests")
+@RequiredArgsConstructor
+@Tag(name = "Service Requests", description = "User service request endpoints")
+@SecurityRequirement(name = "bearerAuth")
+public class ServiceRequestController {
+
+    private final ServiceRequestService serviceRequestService;
+
+    @PostMapping
+    @Operation(summary = "Create a new service request")
+    public ResponseEntity<ServiceRequestDto> createRequest(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @Valid @RequestBody CreateServiceRequestDto dto
+    ) {
+        ServiceRequestDto response = serviceRequestService.createRequest(userDetails.getUserId(), dto);
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @GetMapping
+    @Operation(summary = "Get all user's service requests")
+    public ResponseEntity<List<ServiceRequestDto>> getUserRequests(
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        List<ServiceRequestDto> requests = serviceRequestService.getUserRequests(userDetails.getUserId());
+        return ResponseEntity.ok(requests);
+    }
+
+    @GetMapping("/active")
+    @Operation(summary = "Get user's active service request")
+    public ResponseEntity<ServiceRequestDto> getActiveRequest(
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        ServiceRequestDto request = serviceRequestService.getActiveRequest(userDetails.getUserId());
+        return ResponseEntity.ok(request);
+    }
+
+    @GetMapping("/{id}")
+    @Operation(summary = "Get service request by ID")
+    public ResponseEntity<ServiceRequestDto> getRequestById(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable Long id
+    ) {
+        ServiceRequestDto request = serviceRequestService.getRequestById(id, userDetails.getUserId());
+        return ResponseEntity.ok(request);
+    }
+
+    @PutMapping("/{id}/cancel")
+    @Operation(summary = "Cancel a service request")
+    public ResponseEntity<ServiceRequestDto> cancelRequest(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable Long id
+    ) {
+        ServiceRequestDto request = serviceRequestService.cancelRequest(id, userDetails.getUserId());
+        return ResponseEntity.ok(request);
+    }
+}
+
+
+UserController.java
+
+package com.roadtech.controller;
+
+import com.roadtech.dto.UserDto;
+import com.roadtech.entity.User;
+import com.roadtech.exception.ResourceNotFoundException;
+import com.roadtech.repository.UserRepository;
+import com.roadtech.security.CustomUserDetails;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/users")
+@RequiredArgsConstructor
+@Tag(name = "Users", description = "User profile endpoints")
+@SecurityRequirement(name = "bearerAuth")
+public class UserController {
+
+    private final UserRepository userRepository;
+
+    @GetMapping("/me")
+    @Operation(summary = "Get current user profile")
+    public ResponseEntity<UserDto> getCurrentUser(
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        User user = userRepository.findById(userDetails.getUserId())
+                .orElseThrow(() -> new ResourceNotFoundException("User", userDetails.getUserId()));
+        return ResponseEntity.ok(UserDto.fromEntity(user));
+    }
+
+    @PutMapping("/me")
+    @Operation(summary = "Update current user profile")
+    public ResponseEntity<UserDto> updateCurrentUser(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @RequestBody UserDto updateDto
+    ) {
+        User user = userRepository.findById(userDetails.getUserId())
+                .orElseThrow(() -> new ResourceNotFoundException("User", userDetails.getUserId()));
+
+        if (updateDto.getFullName() != null) {
+            user.setFullName(updateDto.getFullName());
+        }
+        if (updateDto.getPhone() != null) {
+            user.setPhone(updateDto.getPhone());
+        }
+
+        user = userRepository.save(user);
+        return ResponseEntity.ok(UserDto.fromEntity(user));
+    }
+}
+
+
+=>com.roadtech.dto
+
+UserDto.java
+
+package com.roadtech.dto;
+
+import com.roadtech.entity.User;
+import com.roadtech.entity.User.UserRole;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.time.LocalDateTime;
+
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class UserDto {
+
+    private Long id;
+    private String email;
+    private String fullName;
+    private String phone;
+    private UserRole role;
+    private Boolean isActive;
+    private LocalDateTime createdAt;
+
+    public static UserDto fromEntity(User user) {
+        return UserDto.builder()
+                .id(user.getId())
+                .email(user.getEmail())
+                .fullName(user.getFullName())
+                .phone(user.getPhone())
+                .role(user.getRole())
+                .isActive(user.getIsActive())
+                .createdAt(user.getCreatedAt())
+                .build();
+    }
+}
+
+
+=>com.roadtech.dto.auth
+
+AuthResponse.java
+
+package com.roadtech.dto.auth;
+
+import com.roadtech.dto.UserDto;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class AuthResponse {
+
+    private String accessToken;
+    private String refreshToken;
+    private UserDto user;
+}
+
+
+LoginResponse.java
+
+package com.roadtech.dto.auth;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+public class LoginRequest {
+
+    @NotBlank(message = "Email is required")
+    @Email(message = "Invalid email format")
+    private String email;
+
+    @NotBlank(message = "Password is required")
+    private String password;
+}
+
+
+RefreshTockenResponse.java
+
+package com.roadtech.dto.auth;
+
+import jakarta.validation.constraints.NotBlank;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+public class RefreshTokenRequest {
+
+    @NotBlank(message = "Refresh token is required")
+    private String refreshToken;
+}
+
+RegisterResponse.java
+
+package com.roadtech.dto.auth;
+
+import com.roadtech.entity.User.UserRole;
+import jakarta.validation.constraints.*;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.util.List;
+
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+public class RegisterRequest {
+
+    @NotBlank(message = "Email is required")
+    @Email(message = "Invalid email format")
+    private String email;
+
+    @NotBlank(message = "Password is required")
+    @Size(min = 8, message = "Password must be at least 8 characters")
+    private String password;
+
+    @NotBlank(message = "Full name is required")
+    @Size(max = 100, message = "Full name must be less than 100 characters")
+    private String fullName;
+
+    @NotBlank(message = "Phone is required")
+    @Pattern(regexp = "^[+]?[0-9]{10,15}$", message = "Invalid phone number")
+    private String phone;
+
+    @NotNull(message = "Role is required")
+    private UserRole role;
+
+    // Only for mechanics
+    private List<String> specializations;
+}
+
+
+=>com.roadtech.dto.mechanic
+
+AvailabilityDto.java
+
+package com.roadtech.dto.mechanic;
+
+import jakarta.validation.constraints.NotNull;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+public class AvailabilityDto {
+
+    @NotNull(message = "Availability status is required")
+    private Boolean isAvailable;
+}
+
+LocationUpdateDto.java
+
+package com.roadtech.dto.mechanic;
+
+import jakarta.validation.constraints.*;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.math.BigDecimal;
+
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+public class LocationUpdateDto {
+
+    @NotNull(message = "Latitude is required")
+    @DecimalMin(value = "-90.0", message = "Latitude must be between -90 and 90")
+    @DecimalMax(value = "90.0", message = "Latitude must be between -90 and 90")
+    private BigDecimal latitude;
+
+    @NotNull(message = "Longitude is required")
+    @DecimalMin(value = "-180.0", message = "Longitude must be between -180 and 180")
+    @DecimalMax(value = "180.0", message = "Longitude must be between -180 and 180")
+    private BigDecimal longitude;
+}
+
+mechanicProfileDto.java
+
+package com.roadtech.dto.mechanic;
+
+import com.roadtech.entity.MechanicProfile;
+import com.roadtech.entity.User;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class MechanicProfileDto {
+
+    private Long id;
+    private Long userId;
+    private String fullName;
+    private String email;
+    private String phone;
+    private List<String> specializations;
+    private Boolean isAvailable;
+    private BigDecimal currentLatitude;
+    private BigDecimal currentLongitude;
+    private BigDecimal rating;
+    private Integer totalJobs;
+    private LocalDateTime locationUpdatedAt;
+
+    public static MechanicProfileDto fromEntity(MechanicProfile profile) {
+        User user = profile.getUser();
+        return MechanicProfileDto.builder()
+                .id(profile.getId())
+                .userId(user.getId())
+                .fullName(user.getFullName())
+                .email(user.getEmail())
+                .phone(user.getPhone())
+                .specializations(profile.getSpecializations())
+                .isAvailable(profile.getIsAvailable())
+                .currentLatitude(profile.getCurrentLatitude())
+                .currentLongitude(profile.getCurrentLongitude())
+                .rating(profile.getRating())
+                .totalJobs(profile.getTotalJobs())
+                .locationUpdatedAt(profile.getLocationUpdatedAt())
+                .build();
+    }
+
+    public static MechanicProfileDto fromUser(User user) {
+        MechanicProfile profile = user.getMechanicProfile();
+        if (profile == null) {
+            return MechanicProfileDto.builder()
+                    .userId(user.getId())
+                    .fullName(user.getFullName())
+                    .email(user.getEmail())
+                    .phone(user.getPhone())
+                    .build();
+        }
+        return fromEntity(profile);
+    }
+}
+
+UpdateMechanicProfileDto.java
+
+package com.roadtech.dto.mechanic;
+
+import jakarta.validation.constraints.NotNull;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.util.List;
+
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+public class UpdateMechanicProfileDto {
+
+    private List<String> specializations;
+
+    @NotNull(message = "Availability status is required")
+    private Boolean isAvailable;
+}
+
+=>com.roadtech.dto.request
+
+CreateServiceRequestDto.java
+package com.roadtech.dto.request;
+
+import com.roadtech.entity.ServiceRequest.IssueType;
+import jakarta.validation.constraints.*;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.math.BigDecimal;
+
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+public class CreateServiceRequestDto {
+
+    @NotNull(message = "Issue type is required")
+    private IssueType issueType;
+
+    @Size(max = 1000, message = "Description must be less than 1000 characters")
+    private String description;
+
+    @NotNull(message = "Latitude is required")
+    @DecimalMin(value = "-90.0", message = "Latitude must be between -90 and 90")
+    @DecimalMax(value = "90.0", message = "Latitude must be between -90 and 90")
+    private BigDecimal latitude;
+
+    @NotNull(message = "Longitude is required")
+    @DecimalMin(value = "-180.0", message = "Longitude must be between -180 and 180")
+    @DecimalMax(value = "180.0", message = "Longitude must be between -180 and 180")
+    private BigDecimal longitude;
+
+    @Size(max = 500, message = "Address must be less than 500 characters")
+    private String address;
+}
+
+
+ServiceRequestDto.java
+
+package com.roadtech.dto.request;
+
+import com.roadtech.dto.UserDto;
+import com.roadtech.dto.mechanic.MechanicProfileDto;
+import com.roadtech.entity.ServiceRequest;
+import com.roadtech.entity.ServiceRequest.IssueType;
+import com.roadtech.entity.ServiceRequest.RequestStatus;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class ServiceRequestDto {
+
+    private Long id;
+    private Long userId;
+    private Long mechanicId;
+    private IssueType issueType;
+    private String description;
+    private BigDecimal latitude;
+    private BigDecimal longitude;
+    private String address;
+    private RequestStatus status;
+    private LocalDateTime estimatedArrival;
+    private LocalDateTime createdAt;
+    private LocalDateTime acceptedAt;
+    private LocalDateTime startedAt;
+    private LocalDateTime completedAt;
+
+    // Populated when fetching with details
+    private UserDto user;
+    private MechanicProfileDto mechanic;
+
+    public static ServiceRequestDto fromEntity(ServiceRequest request) {
+        return ServiceRequestDto.builder()
+                .id(request.getId())
+                .userId(request.getUser().getId())
+                .mechanicId(request.getMechanic() != null ? request.getMechanic().getId() : null)
+                .issueType(request.getIssueType())
+                .description(request.getDescription())
+                .latitude(request.getLatitude())
+                .longitude(request.getLongitude())
+                .address(request.getAddress())
+                .status(request.getStatus())
+                .estimatedArrival(request.getEstimatedArrival())
+                .createdAt(request.getCreatedAt())
+                .acceptedAt(request.getAcceptedAt())
+                .startedAt(request.getStartedAt())
+                .completedAt(request.getCompletedAt())
+                .build();
+    }
+
+    public static ServiceRequestDto fromEntityWithDetails(ServiceRequest request) {
+        ServiceRequestDto dto = fromEntity(request);
+
+        if (request.getUser() != null) {
+            dto.setUser(UserDto.fromEntity(request.getUser()));
+        }
+
+        if (request.getMechanic() != null) {
+            dto.setMechanic(MechanicProfileDto.fromUser(request.getMechanic()));
+        }
+
+        return dto;
+    }
+}
+
+
+=>com.roadtech.entoty
+
+MechanicProfile.java
+
+package com.roadtech.entity;
+
+import jakarta.persistence.*;
+import lombok.*;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Entity
+@Table(name = "mechanic_profiles")
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class MechanicProfile {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id", nullable = false, unique = true)
+    private User user;
+
+    @Column(columnDefinition = "CLOB")
+    @Convert(converter = StringListConverter.class)
+    private List<String> specializations;
+
+    @Column(name = "is_available")
+    @Builder.Default
+    private Boolean isAvailable = false;
+
+    @Column(name = "current_latitude", precision = 10, scale = 8)
+    private BigDecimal currentLatitude;
+
+    @Column(name = "current_longitude", precision = 11, scale = 8)
+    private BigDecimal currentLongitude;
+
+    @Column(precision = 3, scale = 2)
+    @Builder.Default
+    private BigDecimal rating = BigDecimal.ZERO;
+
+    @Column(name = "total_jobs")
+    @Builder.Default
+    private Integer totalJobs = 0;
+
+    @Column(name = "location_updated_at")
+    private LocalDateTime locationUpdatedAt;
+
+    @CreationTimestamp
+    @Column(name = "created_at", updatable = false)
+    private LocalDateTime createdAt;
+
+    @UpdateTimestamp
+    @Column(name = "updated_at")
+    private LocalDateTime updatedAt;
+}
+
+
+RefreshTocken.java
+
+package com.roadtech.entity;
+
+import jakarta.persistence.*;
+import lombok.*;
+import org.hibernate.annotations.CreationTimestamp;
+
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "refresh_tokens")
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class RefreshToken {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id", nullable = false)
+    private User user;
+
+    @Column(nullable = false, unique = true)
+    private String token;
+
+    @Column(name = "expires_at", nullable = false)
+    private LocalDateTime expiresAt;
+
+    @CreationTimestamp
+    @Column(name = "created_at", updatable = false)
+    private LocalDateTime createdAt;
+
+    public boolean isExpired() {
+        return LocalDateTime.now().isAfter(expiresAt);
+    }
+}
+
+ServiceRequest.java
+
+package com.roadtech.entity;
+
+import jakarta.persistence.*;
+import lombok.*;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "service_requests")
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class ServiceRequest {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id", nullable = false)
+    private User user;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "mechanic_id")
+    private User mechanic;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "issue_type", nullable = false, length = 50)
+    private IssueType issueType;
+
+    @Column(length = 2000)
+    private String description;
+
+    @Column(nullable = false, precision = 10, scale = 8)
+    private BigDecimal latitude;
+
+    @Column(nullable = false, precision = 11, scale = 8)
+    private BigDecimal longitude;
+
+    @Column(length = 500)
+    private String address;
+
+    @Enumerated(EnumType.STRING)
+    @Builder.Default
+    private RequestStatus status = RequestStatus.PENDING;
+
+    @Column(name = "estimated_arrival")
+    private LocalDateTime estimatedArrival;
+
+    @CreationTimestamp
+    @Column(name = "created_at", updatable = false)
+    private LocalDateTime createdAt;
+
+    @Column(name = "accepted_at")
+    private LocalDateTime acceptedAt;
+
+    @Column(name = "started_at")
+    private LocalDateTime startedAt;
+
+    @Column(name = "completed_at")
+    private LocalDateTime completedAt;
+
+    @UpdateTimestamp
+    @Column(name = "updated_at")
+    private LocalDateTime updatedAt;
+
+    public enum RequestStatus {
+        PENDING, ACCEPTED, IN_PROGRESS, COMPLETED, CANCELLED
+    }
+
+    public enum IssueType {
+        FLAT_TIRE, ENGINE_FAILURE, BATTERY_DEAD, OUT_OF_FUEL, LOCKED_OUT, ACCIDENT, OTHER
+    }
+}
+
+StringListConverter.java
+
+package com.roadtech.entity;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.AttributeConverter;
+import jakarta.persistence.Converter;
+import lombok.extern.slf4j.Slf4j;
+
+import java.util.ArrayList;
+import java.util.List;
+
+@Converter
+@Slf4j
+public class StringListConverter implements AttributeConverter<List<String>, String> {
+
+    private static final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Override
+    public String convertToDatabaseColumn(List<String> attribute) {
+        if (attribute == null || attribute.isEmpty()) {
+            return "[]";
+        }
+        try {
+            return objectMapper.writeValueAsString(attribute);
+        } catch (JsonProcessingException e) {
+            log.error("Error converting list to JSON", e);
+            return "[]";
+        }
+    }
+
+    @Override
+    public List<String> convertToEntityAttribute(String dbData) {
+        if (dbData == null || dbData.isEmpty()) {
+            return new ArrayList<>();
+        }
+        try {
+            return objectMapper.readValue(dbData, new TypeReference<>() {});
+        } catch (JsonProcessingException e) {
+            log.error("Error converting JSON to list", e);
+            return new ArrayList<>();
+        }
+    }
+}
+
+User.java
+
+package com.roadtech.entity;
+
+import java.time.LocalDateTime;
+
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
+
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.OneToOne;
+import jakarta.persistence.Table;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Entity
+@Table(name = "users")
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class User {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false, unique = true)
+    private String email;
+
+    @Column(nullable = false)
+    private String password;
+
+    @Column(name = "full_name", nullable = false, length = 100)
+    private String fullName;
+
+    @Column(nullable = false, length = 20)
+    private String phone;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private UserRole role;
+
+    @Column(name = "is_active")
+    @Builder.Default
+    private Boolean isActive = true;
+
+    @CreationTimestamp
+    @Column(name = "created_at", updatable = false)
+    private LocalDateTime createdAt;
+
+    @UpdateTimestamp
+    @Column(name = "updated_at")
+    private LocalDateTime updatedAt;
+
+    @OneToOne(mappedBy = "user", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private MechanicProfile mechanicProfile;
+
+    public enum UserRole {
+        USER, MECHANIC, ADMIN
+    }
+}
+
+=>com.roadtech.exception
+
+BadRequestEception.java
+
+package com.roadtech.exception;
+
+public class BadRequestException extends RuntimeException {
+    public BadRequestException(String message) {
+        super(message);
+    }
+}
+
+
+ForbiddenException.java
+
+package com.roadtech.exception;
+
+public class ForbiddenException extends RuntimeException {
+    public ForbiddenException(String message) {
+        super(message);
+    }
+}
+
+
+GlobalEceptionHandler.java
+
+package com.roadtech.exception;
+
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.Map;
+
+@RestControllerAdvice
+@Slf4j
+public class GlobalExceptionHandler {
+
+    @ExceptionHandler(ResourceNotFoundException.class)
+    public ResponseEntity<ErrorResponse> handleResourceNotFoundException(ResourceNotFoundException ex) {
+        log.warn("Resource not found: {}", ex.getMessage());
+        return buildErrorResponse(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(BadRequestException.class)
+    public ResponseEntity<ErrorResponse> handleBadRequestException(BadRequestException ex) {
+        log.warn("Bad request: {}", ex.getMessage());
+        return buildErrorResponse(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(UnauthorizedException.class)
+    public ResponseEntity<ErrorResponse> handleUnauthorizedException(UnauthorizedException ex) {
+        log.warn("Unauthorized: {}", ex.getMessage());
+        return buildErrorResponse(HttpStatus.UNAUTHORIZED, ex.getMessage());
+    }
+
+    @ExceptionHandler(ForbiddenException.class)
+    public ResponseEntity<ErrorResponse> handleForbiddenException(ForbiddenException ex) {
+        log.warn("Forbidden: {}", ex.getMessage());
+        return buildErrorResponse(HttpStatus.FORBIDDEN, ex.getMessage());
+    }
+
+    @ExceptionHandler({AuthenticationException.class, BadCredentialsException.class})
+    public ResponseEntity<ErrorResponse> handleAuthenticationException(Exception ex) {
+        log.warn("Authentication failed: {}", ex.getMessage());
+        return buildErrorResponse(HttpStatus.UNAUTHORIZED, "Invalid credentials");
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ErrorResponse> handleValidationExceptions(MethodArgumentNotValidException ex) {
+        Map<String, String> errors = new HashMap<>();
+        ex.getBindingResult().getAllErrors().forEach(error -> {
+            String fieldName = ((FieldError) error).getField();
+            String errorMessage = error.getDefaultMessage();
+            errors.put(fieldName, errorMessage);
+        });
+
+        log.warn("Validation failed: {}", errors);
+
+        ErrorResponse response = ErrorResponse.builder()
+                .status(HttpStatus.BAD_REQUEST.value())
+                .message("Validation failed")
+                .timestamp(LocalDateTime.now())
+                .errors(errors)
+                .build();
+
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(response);
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ErrorResponse> handleGenericException(Exception ex) {
+        log.error("Unexpected error occurred", ex);
+        return buildErrorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
+    }
+
+    private ResponseEntity<ErrorResponse> buildErrorResponse(HttpStatus status, String message) {
+        ErrorResponse response = ErrorResponse.builder()
+                .status(status.value())
+                .message(message)
+                .timestamp(LocalDateTime.now())
+                .build();
+        return ResponseEntity.status(status).body(response);
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ErrorResponse {
+        private int status;
+        private String message;
+        private LocalDateTime timestamp;
+        private Map<String, String> errors;
+    }
+}
+
+
+ResourceNotFoundException.java
+
+package com.roadtech.exception;
+
+public class ResourceNotFoundException extends RuntimeException {
+    public ResourceNotFoundException(String message) {
+        super(message);
+    }
+
+    public ResourceNotFoundException(String resource, Long id) {
+        super(String.format("%s not found with id: %d", resource, id));
+    }
+}
+
+
+UnauthorizedEception.java
+
+package com.roadtech.exception;
+
+public class UnauthorizedException extends RuntimeException {
+    public UnauthorizedException(String message) {
+        super(message);
+    }
+}
+
+
+=>com.roadtech.repository
+
+MechanicProfileRepository.java
+
+package com.roadtech.repository;
+
+import com.roadtech.entity.MechanicProfile;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Optional;
+
+@Repository
+public interface MechanicProfileRepository extends JpaRepository<MechanicProfile, Long> {
+
+    Optional<MechanicProfile> findByUserId(Long userId);
+
+    List<MechanicProfile> findByIsAvailableTrue();
+
+    @Query(value = """
+        SELECT mp.* FROM mechanic_profiles mp
+        JOIN users u ON mp.user_id = u.id
+        WHERE mp.is_available = true
+        AND u.is_active = true
+        AND mp.current_latitude IS NOT NULL
+        AND mp.current_longitude IS NOT NULL
+        ORDER BY (
+            POW(mp.current_latitude - :lat, 2) +
+            POW(mp.current_longitude - :lng, 2)
+        ) ASC
+        LIMIT :limit
+        """, nativeQuery = true)
+    List<MechanicProfile> findNearestAvailableMechanics(
+            @Param("lat") BigDecimal latitude,
+            @Param("lng") BigDecimal longitude,
+            @Param("limit") int limit
+    );
+
+    @Query("""
+        SELECT mp FROM MechanicProfile mp
+        JOIN FETCH mp.user u
+        WHERE mp.isAvailable = true
+        AND u.isActive = true
+        """)
+    List<MechanicProfile> findAllAvailableWithUser();
+}
+
+
+RefreshTokenRepository.java
+
+package com.roadtech.repository;
+
+import com.roadtech.entity.RefreshToken;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+import java.time.LocalDateTime;
+import java.util.Optional;
+
+@Repository
+public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long> {
+
+    Optional<RefreshToken> findByToken(String token);
+
+    void deleteByToken(String token);
+
+    void deleteByUserId(Long userId);
+
+    @Modifying
+    @Query("DELETE FROM RefreshToken rt WHERE rt.expiresAt < :now")
+    void deleteExpiredTokens(@Param("now") LocalDateTime now);
+
+    @Modifying
+    @Query("DELETE FROM RefreshToken rt WHERE rt.user.id = :userId")
+    void deleteAllByUserId(@Param("userId") Long userId);
+}
+
+
+ServiceRequestRepository.java
+
+package com.roadtech.repository;
+
+import com.roadtech.entity.ServiceRequest;
+import com.roadtech.entity.ServiceRequest.RequestStatus;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+import java.util.List;
+import java.util.Optional;
+
+@Repository
+public interface ServiceRequestRepository extends JpaRepository<ServiceRequest, Long> {
+
+    List<ServiceRequest> findByUserIdOrderByCreatedAtDesc(Long userId);
+
+    List<ServiceRequest> findByMechanicIdOrderByCreatedAtDesc(Long mechanicId);
+
+    @Query("""
+        SELECT sr FROM ServiceRequest sr
+        WHERE sr.user.id = :userId
+        AND sr.status IN :statuses
+        ORDER BY sr.createdAt DESC
+        """)
+    List<ServiceRequest> findByUserIdAndStatusIn(
+            @Param("userId") Long userId,
+            @Param("statuses") List<RequestStatus> statuses
+    );
+
+    @Query("""
+        SELECT sr FROM ServiceRequest sr
+        WHERE sr.mechanic.id = :mechanicId
+        AND sr.status IN :statuses
+        ORDER BY sr.createdAt DESC
+        """)
+    List<ServiceRequest> findByMechanicIdAndStatusIn(
+            @Param("mechanicId") Long mechanicId,
+            @Param("statuses") List<RequestStatus> statuses
+    );
+
+    @Query("""
+        SELECT sr FROM ServiceRequest sr
+        LEFT JOIN FETCH sr.mechanic
+        WHERE sr.user.id = :userId
+        AND sr.status NOT IN ('COMPLETED', 'CANCELLED')
+        ORDER BY sr.createdAt DESC
+        """)
+    Optional<ServiceRequest> findActiveRequestByUserId(@Param("userId") Long userId);
+
+    @Query("""
+        SELECT sr FROM ServiceRequest sr
+        LEFT JOIN FETCH sr.user
+        WHERE sr.mechanic.id = :mechanicId
+        AND sr.status IN ('ACCEPTED', 'IN_PROGRESS')
+        ORDER BY sr.createdAt DESC
+        """)
+    List<ServiceRequest> findActiveRequestsByMechanicId(@Param("mechanicId") Long mechanicId);
+
+    @Query("""
+        SELECT sr FROM ServiceRequest sr
+        LEFT JOIN FETCH sr.user
+        WHERE sr.status = 'PENDING'
+        AND sr.mechanic IS NULL
+        ORDER BY sr.createdAt ASC
+        """)
+    List<ServiceRequest> findPendingRequestsWithoutMechanic();
+
+    @Query("""
+        SELECT sr FROM ServiceRequest sr
+        LEFT JOIN FETCH sr.user
+        LEFT JOIN FETCH sr.mechanic m
+        LEFT JOIN FETCH m.mechanicProfile
+        WHERE sr.id = :id
+        """)
+    Optional<ServiceRequest> findByIdWithDetails(@Param("id") Long id);
+
+    long countByMechanicIdAndStatus(Long mechanicId, RequestStatus status);
+}
+
+
+UserRepository.java
+
+package com.roadtech.repository;
+
+import com.roadtech.entity.User;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+import java.util.Optional;
+
+@Repository
+public interface UserRepository extends JpaRepository<User, Long> {
+
+    Optional<User> findByEmail(String email);
+
+    boolean existsByEmail(String email);
+
+    Optional<User> findByEmailAndIsActiveTrue(String email);
+}
+
+
+=>com.roadtech.security
+
+CustomUserDetails.java
+
+package com.roadtech.security;
+
+import com.roadtech.entity.User;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.userdetails.UserDetails;
+
+import java.util.Collection;
+import java.util.List;
+
+@Getter
+@RequiredArgsConstructor
+public class CustomUserDetails implements UserDetails {
+
+    private final User user;
+
+    @Override
+    public Collection<? extends GrantedAuthority> getAuthorities() {
+        return List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()));
+    }
+
+    @Override
+    public String getPassword() {
+        return user.getPassword();
+    }
+
+    @Override
+    public String getUsername() {
+        return user.getEmail();
+    }
+
+    @Override
+    public boolean isAccountNonExpired() {
+        return true;
+    }
+
+    @Override
+    public boolean isAccountNonLocked() {
+        return user.getIsActive();
+    }
+
+    @Override
+    public boolean isCredentialsNonExpired() {
+        return true;
+    }
+
+    @Override
+    public boolean isEnabled() {
+        return user.getIsActive();
+    }
+
+    public Long getUserId() {
+        return user.getId();
+    }
+
+    public User.UserRole getRole() {
+        return user.getRole();
+    }
+}
+
+
+CustomerUserDetailService.java
+
+package com.roadtech.security;
+
+import com.roadtech.entity.User;
+import com.roadtech.repository.UserRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.stereotype.Service;
+
+@Service
+@RequiredArgsConstructor
+public class CustomUserDetailsService implements UserDetailsService {
+
+    private final UserRepository userRepository;
+
+    @Override
+    public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
+        User user = userRepository.findByEmailAndIsActiveTrue(email)
+                .orElseThrow(() -> new UsernameNotFoundException("User not found with email: " + email));
+        return new CustomUserDetails(user);
+    }
+}
+
+JwtAuthFilter.java
+
+package com.roadtech.security;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.lang.NonNull;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+
+@Component
+@RequiredArgsConstructor
+@Slf4j
+public class JwtAuthFilter extends OncePerRequestFilter {
+
+    private final JwtService jwtService;
+    private final CustomUserDetailsService userDetailsService;
+
+    @Override
+    protected void doFilterInternal(
+            @NonNull HttpServletRequest request,
+            @NonNull HttpServletResponse response,
+            @NonNull FilterChain filterChain
+    ) throws ServletException, IOException {
+        final String authHeader = request.getHeader("Authorization");
+
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        try {
+            final String jwt = authHeader.substring(7);
+            final String userEmail = jwtService.extractUsername(jwt);
+
+            if (userEmail != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+                UserDetails userDetails = userDetailsService.loadUserByUsername(userEmail);
+
+                if (jwtService.isTokenValid(jwt, userDetails)) {
+                    UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
+                            userDetails,
+                            null,
+                            userDetails.getAuthorities()
+                    );
+                    authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                    SecurityContextHolder.getContext().setAuthentication(authToken);
+                }
+            }
+        } catch (Exception e) {
+            log.error("Cannot set user authentication: {}", e.getMessage());
+        }
+
+        filterChain.doFilter(request, response);
+    }
+}
+
+
+JwtService.java
+
+package com.roadtech.security;
+
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.io.Decoders;
+import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.stereotype.Service;
+
+import javax.crypto.SecretKey;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.Function;
+
+@Service
+public class JwtService {
+
+    @Value("${jwt.secret}")
+    private String secretKey;
+
+    @Value("${jwt.access-token-expiration}")
+    private long accessTokenExpiration;
+
+    @Value("${jwt.refresh-token-expiration}")
+    private long refreshTokenExpiration;
+
+    public String extractUsername(String token) {
+        return extractClaim(token, Claims::getSubject);
+    }
+
+    public <T> T extractClaim(String token, Function<Claims, T> claimsResolver) {
+        final Claims claims = extractAllClaims(token);
+        return claimsResolver.apply(claims);
+    }
+
+    public String generateAccessToken(UserDetails userDetails) {
+        return generateAccessToken(new HashMap<>(), userDetails);
+    }
+
+    public String generateAccessToken(Map<String, Object> extraClaims, UserDetails userDetails) {
+        return buildToken(extraClaims, userDetails, accessTokenExpiration);
+    }
+
+    public String generateRefreshToken(UserDetails userDetails) {
+        return buildToken(new HashMap<>(), userDetails, refreshTokenExpiration);
+    }
+
+    public long getAccessTokenExpiration() {
+        return accessTokenExpiration;
+    }
+
+    public long getRefreshTokenExpiration() {
+        return refreshTokenExpiration;
+    }
+
+    private String buildToken(
+            Map<String, Object> extraClaims,
+            UserDetails userDetails,
+            long expiration
+    ) {
+        return Jwts.builder()
+                .claims(extraClaims)
+                .subject(userDetails.getUsername())
+                .issuedAt(new Date(System.currentTimeMillis()))
+                .expiration(new Date(System.currentTimeMillis() + expiration))
+                .signWith(getSignInKey())
+                .compact();
+    }
+
+    public boolean isTokenValid(String token, UserDetails userDetails) {
+        final String username = extractUsername(token);
+        return (username.equals(userDetails.getUsername())) && !isTokenExpired(token);
+    }
+
+    private boolean isTokenExpired(String token) {
+        return extractExpiration(token).before(new Date());
+    }
+
+    private Date extractExpiration(String token) {
+        return extractClaim(token, Claims::getExpiration);
+    }
+
+    private Claims extractAllClaims(String token) {
+        return Jwts.parser()
+                .verifyWith(getSignInKey())
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+    }
+
+    private SecretKey getSignInKey() {
+        byte[] keyBytes = Decoders.BASE64.decode(secretKey);
+        return Keys.hmacShaKeyFor(keyBytes);
+    }
+}
+
+=>com.roadtech.service
+
+AuthService.java
+
+package com.roadtech.service;
+
+import com.roadtech.dto.UserDto;
+import com.roadtech.dto.auth.AuthResponse;
+import com.roadtech.dto.auth.LoginRequest;
+import com.roadtech.dto.auth.RegisterRequest;
+import com.roadtech.entity.MechanicProfile;
+import com.roadtech.entity.RefreshToken;
+import com.roadtech.entity.User;
+import com.roadtech.entity.User.UserRole;
+import com.roadtech.exception.BadRequestException;
+import com.roadtech.exception.UnauthorizedException;
+import com.roadtech.repository.MechanicProfileRepository;
+import com.roadtech.repository.RefreshTokenRepository;
+import com.roadtech.repository.UserRepository;
+import com.roadtech.security.CustomUserDetails;
+import com.roadtech.security.JwtService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class AuthService {
+
+    private final UserRepository userRepository;
+    private final MechanicProfileRepository mechanicProfileRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
+    private final AuthenticationManager authenticationManager;
+
+    @Transactional
+    public AuthResponse register(RegisterRequest request) {
+        if (userRepository.existsByEmail(request.getEmail())) {
+            throw new BadRequestException("Email already registered");
+        }
+
+        User user = User.builder()
+                .email(request.getEmail())
+                .password(passwordEncoder.encode(request.getPassword()))
+                .fullName(request.getFullName())
+                .phone(request.getPhone())
+                .role(request.getRole())
+                .isActive(true)
+                .build();
+
+        user = userRepository.save(user);
+
+        // Create mechanic profile if registering as mechanic
+        if (request.getRole() == UserRole.MECHANIC) {
+            MechanicProfile profile = MechanicProfile.builder()
+                    .user(user)
+                    .specializations(request.getSpecializations())
+                    .isAvailable(false)
+                    .build();
+            mechanicProfileRepository.save(profile);
+        }
+
+        return generateAuthResponse(user);
+    }
+
+    @Transactional
+    public AuthResponse login(LoginRequest request) {
+        authenticationManager.authenticate(
+                new UsernamePasswordAuthenticationToken(request.getEmail(), request.getPassword())
+        );
+
+        User user = userRepository.findByEmailAndIsActiveTrue(request.getEmail())
+                .orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
+
+        return generateAuthResponse(user);
+    }
+
+    @Transactional
+    public AuthResponse refreshToken(String refreshTokenStr) {
+        RefreshToken refreshToken = refreshTokenRepository.findByToken(refreshTokenStr)
+                .orElseThrow(() -> new UnauthorizedException("Invalid refresh token"));
+
+        if (refreshToken.isExpired()) {
+            refreshTokenRepository.delete(refreshToken);
+            throw new UnauthorizedException("Refresh token expired");
+        }
+
+        User user = refreshToken.getUser();
+
+        // Delete old refresh token
+        refreshTokenRepository.delete(refreshToken);
+
+        return generateAuthResponse(user);
+    }
+
+    @Transactional
+    public void logout(String refreshTokenStr) {
+        refreshTokenRepository.findByToken(refreshTokenStr)
+                .ifPresent(refreshTokenRepository::delete);
+    }
+
+    private AuthResponse generateAuthResponse(User user) {
+        CustomUserDetails userDetails = new CustomUserDetails(user);
+
+        String accessToken = jwtService.generateAccessToken(userDetails);
+        String refreshTokenStr = generateRefreshToken(user);
+
+        return AuthResponse.builder()
+                .accessToken(accessToken)
+                .refreshToken(refreshTokenStr)
+                .user(UserDto.fromEntity(user))
+                .build();
+    }
+
+    private String generateRefreshToken(User user) {
+        String tokenValue = UUID.randomUUID().toString();
+
+        RefreshToken refreshToken = RefreshToken.builder()
+                .user(user)
+                .token(tokenValue)
+                .expiresAt(LocalDateTime.now().plusSeconds(jwtService.getRefreshTokenExpiration() / 1000))
+                .build();
+
+        refreshTokenRepository.save(refreshToken);
+        return tokenValue;
+    }
+}
+
+
+LocationService.java
+
+package com.roadtech.service;
+
+import com.roadtech.entity.MechanicProfile;
+import com.roadtech.repository.MechanicProfileRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class LocationService {
+
+    private final MechanicProfileRepository mechanicProfileRepository;
+
+    private static final double EARTH_RADIUS_KM = 6371.0;
+
+    public List<MechanicProfile> findNearestMechanics(BigDecimal latitude, BigDecimal longitude, int limit) {
+        return mechanicProfileRepository.findNearestAvailableMechanics(latitude, longitude, limit);
+    }
+
+    public MechanicProfile findNearestMechanic(BigDecimal latitude, BigDecimal longitude) {
+        List<MechanicProfile> mechanics = findNearestMechanics(latitude, longitude, 1);
+        return mechanics.isEmpty() ? null : mechanics.get(0);
+    }
+
+    public double calculateDistance(BigDecimal lat1, BigDecimal lon1, BigDecimal lat2, BigDecimal lon2) {
+        double lat1Rad = Math.toRadians(lat1.doubleValue());
+        double lat2Rad = Math.toRadians(lat2.doubleValue());
+        double deltaLat = Math.toRadians(lat2.doubleValue() - lat1.doubleValue());
+        double deltaLon = Math.toRadians(lon2.doubleValue() - lon1.doubleValue());
+
+        double a = Math.sin(deltaLat / 2) * Math.sin(deltaLat / 2) +
+                   Math.cos(lat1Rad) * Math.cos(lat2Rad) *
+                   Math.sin(deltaLon / 2) * Math.sin(deltaLon / 2);
+
+        double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+        return EARTH_RADIUS_KM * c;
+    }
+
+    public int estimateArrivalMinutes(double distanceKm) {
+        // Assume average speed of 30 km/h in urban areas
+        double averageSpeedKmPerHour = 30.0;
+        return (int) Math.ceil((distanceKm / averageSpeedKmPerHour) * 60);
+    }
+}
+
+
+MechanicService.java
+
+package com.roadtech.service;
+
+import com.roadtech.dto.mechanic.AvailabilityDto;
+import com.roadtech.dto.mechanic.LocationUpdateDto;
+import com.roadtech.dto.mechanic.MechanicProfileDto;
+import com.roadtech.dto.mechanic.UpdateMechanicProfileDto;
+import com.roadtech.dto.request.ServiceRequestDto;
+import com.roadtech.entity.MechanicProfile;
+import com.roadtech.entity.ServiceRequest;
+import com.roadtech.entity.ServiceRequest.RequestStatus;
+import com.roadtech.exception.BadRequestException;
+import com.roadtech.exception.ForbiddenException;
+import com.roadtech.exception.ResourceNotFoundException;
+import com.roadtech.repository.MechanicProfileRepository;
+import com.roadtech.repository.ServiceRequestRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class MechanicService {
+
+    private final MechanicProfileRepository mechanicProfileRepository;
+    private final ServiceRequestRepository serviceRequestRepository;
+    private final NotificationService notificationService;
+    private final LocationService locationService;
+
+    @Transactional(readOnly = true)
+    public MechanicProfileDto getProfile(Long userId) {
+        MechanicProfile profile = mechanicProfileRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Mechanic profile not found"));
+        return MechanicProfileDto.fromEntity(profile);
+    }
+
+    @Transactional
+    public MechanicProfileDto updateProfile(Long userId, UpdateMechanicProfileDto dto) {
+        MechanicProfile profile = mechanicProfileRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Mechanic profile not found"));
+
+        if (dto.getSpecializations() != null) {
+            profile.setSpecializations(dto.getSpecializations());
+        }
+        profile.setIsAvailable(dto.getIsAvailable());
+
+        profile = mechanicProfileRepository.save(profile);
+        return MechanicProfileDto.fromEntity(profile);
+    }
+
+    @Transactional
+    public MechanicProfileDto toggleAvailability(Long userId, AvailabilityDto dto) {
+        MechanicProfile profile = mechanicProfileRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Mechanic profile not found"));
+
+        profile.setIsAvailable(dto.getIsAvailable());
+        profile = mechanicProfileRepository.save(profile);
+
+        return MechanicProfileDto.fromEntity(profile);
+    }
+
+    @Transactional
+    public void updateLocation(Long userId, LocationUpdateDto dto) {
+        MechanicProfile profile = mechanicProfileRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Mechanic profile not found"));
+
+        profile.setCurrentLatitude(dto.getLatitude());
+        profile.setCurrentLongitude(dto.getLongitude());
+        profile.setLocationUpdatedAt(LocalDateTime.now());
+
+        mechanicProfileRepository.save(profile);
+
+        // Send location update to active requests
+        List<ServiceRequest> activeRequests = serviceRequestRepository
+                .findActiveRequestsByMechanicId(userId);
+
+        for (ServiceRequest request : activeRequests) {
+            notificationService.notifyLocationUpdate(
+                    request.getId(),
+                    userId,
+                    dto.getLatitude(),
+                    dto.getLongitude()
+            );
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<ServiceRequestDto> getPendingRequests() {
+        return serviceRequestRepository.findPendingRequestsWithoutMechanic()
+                .stream()
+                .map(ServiceRequestDto::fromEntityWithDetails)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ServiceRequestDto> getAssignedRequests(Long userId) {
+        return serviceRequestRepository.findByMechanicIdOrderByCreatedAtDesc(userId)
+                .stream()
+                .map(ServiceRequestDto::fromEntityWithDetails)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ServiceRequestDto> getActiveRequests(Long userId) {
+        return serviceRequestRepository.findActiveRequestsByMechanicId(userId)
+                .stream()
+                .map(ServiceRequestDto::fromEntityWithDetails)
+                .toList();
+    }
+
+    @Transactional
+    public ServiceRequestDto acceptRequest(Long requestId, Long mechanicUserId) {
+        ServiceRequest request = serviceRequestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("Service request", requestId));
+
+        if (request.getStatus() != RequestStatus.PENDING) {
+            throw new BadRequestException("Request is no longer pending");
+        }
+
+        if (request.getMechanic() != null) {
+            throw new BadRequestException("Request already has an assigned mechanic");
+        }
+
+        MechanicProfile profile = mechanicProfileRepository.findByUserId(mechanicUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("Mechanic profile not found"));
+
+        if (!profile.getIsAvailable()) {
+            throw new BadRequestException("You must be available to accept requests");
+        }
+
+        request.setMechanic(profile.getUser());
+        request.setStatus(RequestStatus.ACCEPTED);
+        request.setAcceptedAt(LocalDateTime.now());
+
+        // Calculate ETA if mechanic has location
+        if (profile.getCurrentLatitude() != null && profile.getCurrentLongitude() != null) {
+            double distance = locationService.calculateDistance(
+                    profile.getCurrentLatitude(),
+                    profile.getCurrentLongitude(),
+                    request.getLatitude(),
+                    request.getLongitude()
+            );
+            int etaMinutes = locationService.estimateArrivalMinutes(distance);
+            request.setEstimatedArrival(LocalDateTime.now().plusMinutes(etaMinutes));
+        }
+
+        request = serviceRequestRepository.save(request);
+
+        // Notify user about status change
+        notificationService.notifyRequestStatusUpdate(request);
+
+        return ServiceRequestDto.fromEntityWithDetails(request);
+    }
+
+    @Transactional
+    public ServiceRequestDto rejectRequest(Long requestId, Long mechanicUserId) {
+        ServiceRequest request = serviceRequestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("Service request", requestId));
+
+        // If mechanic was assigned, unassign them
+        if (request.getMechanic() != null && request.getMechanic().getId().equals(mechanicUserId)) {
+            request.setMechanic(null);
+            request.setStatus(RequestStatus.PENDING);
+            request.setAcceptedAt(null);
+            request.setEstimatedArrival(null);
+
+            request = serviceRequestRepository.save(request);
+            notificationService.notifyRequestStatusUpdate(request);
+        }
+
+        return ServiceRequestDto.fromEntity(request);
+    }
+
+    @Transactional
+    public ServiceRequestDto startService(Long requestId, Long mechanicUserId) {
+        ServiceRequest request = serviceRequestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("Service request", requestId));
+
+        validateMechanicAccess(request, mechanicUserId);
+
+        if (request.getStatus() != RequestStatus.ACCEPTED) {
+            throw new BadRequestException("Can only start an accepted request");
+        }
+
+        request.setStatus(RequestStatus.IN_PROGRESS);
+        request.setStartedAt(LocalDateTime.now());
+
+        request = serviceRequestRepository.save(request);
+        notificationService.notifyRequestStatusUpdate(request);
+
+        return ServiceRequestDto.fromEntityWithDetails(request);
+    }
+
+    @Transactional
+    public ServiceRequestDto completeService(Long requestId, Long mechanicUserId) {
+        ServiceRequest request = serviceRequestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("Service request", requestId));
+
+        validateMechanicAccess(request, mechanicUserId);
+
+        if (request.getStatus() != RequestStatus.IN_PROGRESS) {
+            throw new BadRequestException("Can only complete an in-progress request");
+        }
+
+        request.setStatus(RequestStatus.COMPLETED);
+        request.setCompletedAt(LocalDateTime.now());
+
+        request = serviceRequestRepository.save(request);
+
+        // Update mechanic stats
+        MechanicProfile profile = mechanicProfileRepository.findByUserId(mechanicUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("Mechanic profile not found"));
+        profile.setTotalJobs(profile.getTotalJobs() + 1);
+        mechanicProfileRepository.save(profile);
+
+        notificationService.notifyRequestStatusUpdate(request);
+
+        return ServiceRequestDto.fromEntityWithDetails(request);
+    }
+
+    private void validateMechanicAccess(ServiceRequest request, Long mechanicUserId) {
+        if (request.getMechanic() == null || !request.getMechanic().getId().equals(mechanicUserId)) {
+            throw new ForbiddenException("You are not assigned to this request");
+        }
+    }
+}
+
+
+NotificationService.java
+
+package com.roadtech.service;
+
+import com.roadtech.dto.request.ServiceRequestDto;
+import com.roadtech.entity.ServiceRequest;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.Map;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class NotificationService {
+
+    private final SimpMessagingTemplate messagingTemplate;
+
+    public void notifyNewRequest(ServiceRequest request) {
+        Map<String, Object> message = new HashMap<>();
+        message.put("type", "NEW_REQUEST");
+        message.put("payload", ServiceRequestDto.fromEntity(request));
+        message.put("timestamp", System.currentTimeMillis());
+
+        // Broadcast to all available mechanics
+        messagingTemplate.convertAndSend("/topic/mechanic/requests", message);
+        log.debug("Notified mechanics about new request: {}", request.getId());
+    }
+
+    public void notifyRequestStatusUpdate(ServiceRequest request) {
+        Map<String, Object> message = new HashMap<>();
+        message.put("type", "STATUS_UPDATE");
+        message.put("payload", ServiceRequestDto.fromEntityWithDetails(request));
+        message.put("timestamp", System.currentTimeMillis());
+
+        // Notify the user
+        messagingTemplate.convertAndSend(
+                "/topic/user/" + request.getUser().getId(),
+                message
+        );
+
+        // Notify on request-specific topic
+        messagingTemplate.convertAndSend(
+                "/topic/request/" + request.getId(),
+                message
+        );
+
+        log.debug("Sent status update for request {}: {}", request.getId(), request.getStatus());
+    }
+
+    public void notifyRequestCancelled(ServiceRequest request) {
+        Map<String, Object> message = new HashMap<>();
+        message.put("type", "REQUEST_CANCELLED");
+        message.put("payload", ServiceRequestDto.fromEntity(request));
+        message.put("timestamp", System.currentTimeMillis());
+
+        // Notify the assigned mechanic
+        if (request.getMechanic() != null) {
+            messagingTemplate.convertAndSend(
+                    "/topic/mechanic/" + request.getMechanic().getId(),
+                    message
+            );
+        }
+
+        log.debug("Notified about cancelled request: {}", request.getId());
+    }
+
+    public void notifyLocationUpdate(Long requestId, Long mechanicId, BigDecimal latitude, BigDecimal longitude) {
+        Map<String, Object> message = new HashMap<>();
+        message.put("type", "LOCATION_UPDATE");
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("requestId", requestId);
+        payload.put("mechanicId", mechanicId);
+        payload.put("latitude", latitude);
+        payload.put("longitude", longitude);
+
+        message.put("payload", payload);
+        message.put("timestamp", System.currentTimeMillis());
+
+        messagingTemplate.convertAndSend("/topic/request/" + requestId, message);
+        log.debug("Sent location update for request {}", requestId);
+    }
+}
+
+
+ServiceRequestService.java
+
+package com.roadtech.service;
+
+import com.roadtech.dto.request.CreateServiceRequestDto;
+import com.roadtech.dto.request.ServiceRequestDto;
+import com.roadtech.entity.ServiceRequest;
+import com.roadtech.entity.ServiceRequest.RequestStatus;
+import com.roadtech.entity.User;
+import com.roadtech.exception.BadRequestException;
+import com.roadtech.exception.ForbiddenException;
+import com.roadtech.exception.ResourceNotFoundException;
+import com.roadtech.repository.ServiceRequestRepository;
+import com.roadtech.repository.UserRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class ServiceRequestService {
+
+    private final ServiceRequestRepository serviceRequestRepository;
+    private final UserRepository userRepository;
+    private final NotificationService notificationService;
+
+    @Transactional
+    public ServiceRequestDto createRequest(Long userId, CreateServiceRequestDto dto) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", userId));
+
+        // Check if user already has an active request
+        serviceRequestRepository.findActiveRequestByUserId(userId)
+                .ifPresent(r -> {
+                    throw new BadRequestException("You already have an active service request");
+                });
+
+        ServiceRequest request = ServiceRequest.builder()
+                .user(user)
+                .issueType(dto.getIssueType())
+                .description(dto.getDescription())
+                .latitude(dto.getLatitude())
+                .longitude(dto.getLongitude())
+                .address(dto.getAddress())
+                .status(RequestStatus.PENDING)
+                .build();
+
+        request = serviceRequestRepository.save(request);
+
+        // Notify available mechanics about new request
+        notificationService.notifyNewRequest(request);
+
+        return ServiceRequestDto.fromEntity(request);
+    }
+
+    @Transactional(readOnly = true)
+    public ServiceRequestDto getRequestById(Long requestId, Long userId) {
+        ServiceRequest request = serviceRequestRepository.findByIdWithDetails(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("Service request", requestId));
+
+        // Verify user has access to this request
+        if (!request.getUser().getId().equals(userId) &&
+            (request.getMechanic() == null || !request.getMechanic().getId().equals(userId))) {
+            throw new ForbiddenException("You don't have access to this request");
+        }
+
+        return ServiceRequestDto.fromEntityWithDetails(request);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ServiceRequestDto> getUserRequests(Long userId) {
+        return serviceRequestRepository.findByUserIdOrderByCreatedAtDesc(userId)
+                .stream()
+                .map(ServiceRequestDto::fromEntity)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public ServiceRequestDto getActiveRequest(Long userId) {
+        return serviceRequestRepository.findActiveRequestByUserId(userId)
+                .map(ServiceRequestDto::fromEntityWithDetails)
+                .orElse(null);
+    }
+
+    @Transactional
+    public ServiceRequestDto cancelRequest(Long requestId, Long userId) {
+        ServiceRequest request = serviceRequestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("Service request", requestId));
+
+        if (!request.getUser().getId().equals(userId)) {
+            throw new ForbiddenException("You can only cancel your own requests");
+        }
+
+        if (request.getStatus() == RequestStatus.COMPLETED ||
+            request.getStatus() == RequestStatus.CANCELLED) {
+            throw new BadRequestException("Cannot cancel a completed or already cancelled request");
+        }
+
+        request.setStatus(RequestStatus.CANCELLED);
+        request = serviceRequestRepository.save(request);
+
+        // Notify mechanic if one was assigned
+        if (request.getMechanic() != null) {
+            notificationService.notifyRequestCancelled(request);
+        }
+
+        return ServiceRequestDto.fromEntity(request);
+    }
+}
+
+
+=>com.roadtech.websocket
+
+LocationController.java
+
+package com.roadtech.websocket;
+
+import com.roadtech.dto.mechanic.LocationUpdateDto;
+import com.roadtech.security.CustomUserDetails;
+import com.roadtech.service.MechanicService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.messaging.handler.annotation.MessageMapping;
+import org.springframework.messaging.handler.annotation.Payload;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.stereotype.Controller;
+
+@Controller
+@RequiredArgsConstructor
+@Slf4j
+public class LocationController {
+
+    private final MechanicService mechanicService;
+
+    @MessageMapping("/location")
+    public void handleLocationUpdate(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @Payload LocationUpdateDto locationDto
+    ) {
+        if (userDetails != null) {
+            log.debug("Received location update from mechanic {}: {}, {}",
+                    userDetails.getUserId(),
+                    locationDto.getLatitude(),
+                    locationDto.getLongitude()
+            );
+
+            mechanicService.updateLocation(userDetails.getUserId(), locationDto);
+        }
+    }
+}
+
+
+WebSocketAuthInterceptor.java
+
+package com.roadtech.websocket;
+
+import com.roadtech.security.CustomUserDetails;
+import com.roadtech.security.CustomUserDetailsService;
+import com.roadtech.security.JwtService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.messaging.Message;
+import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.simp.stomp.StompCommand;
+import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
+import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.messaging.support.MessageHeaderAccessor;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+
+@Component
+@RequiredArgsConstructor
+@Slf4j
+public class WebSocketAuthInterceptor implements ChannelInterceptor {
+
+    private final JwtService jwtService;
+    private final CustomUserDetailsService userDetailsService;
+
+    @Override
+    public Message<?> preSend(Message<?> message, MessageChannel channel) {
+        StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
+
+        if (accessor != null && StompCommand.CONNECT.equals(accessor.getCommand())) {
+            List<String> authHeaders = accessor.getNativeHeader("Authorization");
+
+            if (authHeaders != null && !authHeaders.isEmpty()) {
+                String authHeader = authHeaders.get(0);
+
+                if (authHeader != null && authHeader.startsWith("Bearer ")) {
+                    String jwt = authHeader.substring(7);
+
+                    try {
+                        String userEmail = jwtService.extractUsername(jwt);
+
+                        if (userEmail != null) {
+                            CustomUserDetails userDetails = (CustomUserDetails) userDetailsService.loadUserByUsername(userEmail);
+
+                            if (jwtService.isTokenValid(jwt, userDetails)) {
+                                UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
+                                        userDetails,
+                                        null,
+                                        userDetails.getAuthorities()
+                                );
+
+                                SecurityContextHolder.getContext().setAuthentication(authToken);
+                                accessor.setUser(authToken);
+
+                                log.debug("WebSocket authenticated for user: {}", userEmail);
+                            }
+                        }
+                    } catch (Exception e) {
+                        log.error("WebSocket authentication failed: {}", e.getMessage());
+                    }
+                }
+            }
+        }
+
+        return message;
+    }
+}
+
+
+application.yml
+
+spring:
+  application:
+    name: roadtech-backend
+
+  datasource:
+    url: jdbc:mysql://localhost:3306/roadtech?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    username: root
+    password: myuser@123
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      pool-name: HikariPool
+      maximum-pool-size: 10
+      minimum-idle: 3
+      idle-timeout: 300000
+      max-lifetime: 1800000
+      connection-timeout: 30000
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQL8Dialect
+        format_sql: true
+
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    default-property-inclusion: non_null
+
+server:
+ port: ${PORT:8085}
+ address: 0.0.0.0  # Critical for Railway!
+ servlet:
+  context-path: /api
+ forward-headers-strategy: framework  # Important for proxy
+
+jwt:
+  secret: 7K9mP2qR5tU8xA1bD4eF7hJ0kM3nQ6sV9yB2cE5gI8lN1oR4tW7zA0dG3jM6pS9v
+  access-token-expiration: 900000
+  refresh-token-expiration: 604800000
+
+logging:
+  level:
+    root: INFO
+    com.zaxxer.hikari: INFO
+
+schema.sql
+
+-- RoadTech Database Schema
+
+-- Users table (both regular users and mechanics)
+CREATE TABLE IF NOT EXISTS users (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    email VARCHAR(255) NOT NULL UNIQUE,
+    password VARCHAR(255) NOT NULL,
+    full_name VARCHAR(100) NOT NULL,
+    phone VARCHAR(20) NOT NULL,
+    role ENUM('USER', 'MECHANIC', 'ADMIN') NOT NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_users_email (email),
+    INDEX idx_users_role (role)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Mechanic profiles table
+CREATE TABLE IF NOT EXISTS mechanic_profiles (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    user_id BIGINT NOT NULL UNIQUE,
+    specializations JSON,
+    is_available BOOLEAN DEFAULT FALSE,
+    current_latitude DECIMAL(10, 8),
+    current_longitude DECIMAL(11, 8),
+    rating DECIMAL(3, 2) DEFAULT 0.00,
+    total_jobs INT DEFAULT 0,
+    location_updated_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_mechanic_available (is_available),
+    INDEX idx_mechanic_location (current_latitude, current_longitude)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Service requests table
+CREATE TABLE IF NOT EXISTS service_requests (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    mechanic_id BIGINT,
+    issue_type VARCHAR(50) NOT NULL,
+    description TEXT,
+    latitude DECIMAL(10, 8) NOT NULL,
+    longitude DECIMAL(11, 8) NOT NULL,
+    address VARCHAR(500),
+    status ENUM('PENDING', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED') DEFAULT 'PENDING',
+    estimated_arrival TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    accepted_at TIMESTAMP,
+    started_at TIMESTAMP,
+    completed_at TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (mechanic_id) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_request_user (user_id),
+    INDEX idx_request_mechanic (mechanic_id),
+    INDEX idx_request_status (status),
+    INDEX idx_request_location (latitude, longitude)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Refresh tokens table
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    token VARCHAR(255) NOT NULL UNIQUE,
+    expires_at TIMESTAMP NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_refresh_token (token),
+    INDEX idx_refresh_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+
+dockerfile
+
+# Build stage
+FROM maven:3.9-eclipse-temurin-17 AS build
+WORKDIR /app
+COPY pom.xml .
+RUN mvn dependency:go-offline -B
+COPY src ./src
+RUN mvn clean package -DskipTests
+
+# Runtime stage
+FROM eclipse-temurin:17-jre-alpine
+WORKDIR /app
+
+# Add a non-root user for security
+RUN addgroup -S spring && adduser -S spring -G spring
+USER spring:spring
+
+# Copy the JAR file
+COPY --from=build /app/target/*.jar app.jar
+
+# Expose port
+EXPOSE 8080
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 \
+  CMD wget -q --spider http://localhost:8080/api/actuator/health || exit 1
+
+# Run the application
+ENTRYPOINT ["java", "-jar", "app.jar"]
+
+pom.xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.2.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.roadtech</groupId>
+    <artifactId>roadtech-backend</artifactId>
+    <version>1.0.0</version>
+    <name>RoadTech Backend</name>
+    <description>Roadside Assistance System Backend</description>
+
+    <properties>
+        <java.version>17</java.version>
+        <jjwt.version>0.12.3</jjwt.version>
+        <mapstruct.version>1.5.5.Final</mapstruct.version>
+        <springdoc.version>2.3.0</springdoc.version>
+    </properties>
+
+    <dependencies>
+        <!-- Spring Boot Starters -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-websocket</artifactId>
+        </dependency>
+
+        <!-- Database -->
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- JWT -->
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+            <version>${jjwt.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- Lombok -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- MapStruct -->
+        <dependency>
+            <groupId>org.mapstruct</groupId>
+            <artifactId>mapstruct</artifactId>
+            <version>${mapstruct.version}</version>
+        </dependency>
+
+        <!-- OpenAPI / Swagger -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>${springdoc.version}</version>
+        </dependency>
+
+        <!-- Testing -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.11.0</version>
+                <configuration>
+                    <source>17</source>
+                    <target>17</target>
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                            <version>${lombok.version}</version>
+                        </path>
+                        <path>
+                            <groupId>org.mapstruct</groupId>
+                            <artifactId>mapstruct-processor</artifactId>
+                            <version>${mapstruct.version}</version>
+                        </path>
+                        <path>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok-mapstruct-binding</artifactId>
+                            <version>0.2.0</version>
+                        </path>
+                    </annotationProcessorPaths>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+

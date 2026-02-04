@@ -1,0 +1,67 @@
+package com.roadtech.dto.auth;
+
+import com.roadtech.entity.User.UserRole;
+import jakarta.validation.constraints.*;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.util.List;
+
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+public class RegisterRequest {
+
+	@NotBlank(message = "Email is required")
+	@Pattern(
+	    regexp = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$",
+	    message = "Invalid email format"
+	)
+	private String email;
+
+
+	@NotBlank(message = "Password is required")
+	@Pattern(
+	    regexp = "^(?=.*[A-Za-z])(?=.*\\d)(?=.*[@$!%*#?&])[A-Za-z\\d@$!%*#?&]{8,}$",
+	    message = "Password must be at least 8 characters and contain letters, numbers, and a special character"
+	)
+	private String password;
+
+
+	@NotBlank(message = "Full name is required")
+	@Pattern(
+	    regexp = "^[A-Za-z ]{2,100}$",
+	    message = "Full name can contain only letters and spaces (2–100 characters)"
+	)
+	private String fullName;
+
+
+	@NotBlank(message = "Phone is required")
+	@Pattern(
+	    regexp = "^[+]?[0-9]{10,15}$",
+	    message = "Invalid phone number"
+	)
+	private String phone;
+
+
+	@NotNull(message = "Role is required")
+	@Pattern(
+	    regexp = "ADMIN|USER|MECHANIC",
+	    message = "Invalid role"
+	)
+	private String role;
+
+
+    // Only for mechanics
+    private List<String> specializations;
+
+ // PARTS PROVIDER
+    private String shopName;
+    private String address;
+    private Double latitude;
+    private Double longitude;
+    private String openingTime;
+    private String closingTime;
+	
+}
